@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">Белые списки</string>
+    <string name="status_stopped">Сервис не запущен</string>
+    <string name="sites_title">Сайты для проверки</string>
+    <string name="add_whitelist">Добавить в белый список</string>
+    <string name="add_full">Добавить полный доступ</string>
+    <string name="reset_defaults">Восстановить значения по умолчанию</string>
+    <string name="mode_title">Режим работы</string>
+    <string name="mode_overlay">Только точка</string>
+    <string name="mode_notification">Только уведомления</string>
+    <string name="mode_both">Точка и уведомления</string>
+    <string name="network_state">Состояние сети</string>
+    <string name="start">Старт</string>
+    <string name="running">Работает</string>
+    <string name="stop">Стоп</string>
+    <string name="my_ip">Мой IP</string>
+    <string name="network_status_icon">Статус сети</string>
+    <string name="dark_theme">Темная тема</string>
+    <string name="extended_info">Расширенная информация</string>
+    <string name="clickable_notifications">Кликабельные уведомления</string>
+    <string name="clickable_dot">Кликабельная точка</string>
+    <string name="sites_expand">Сайты</string>
+    <string name="sites_collapse">Сайты</string>
+    <string name="modes_expand">Режимы</string>
+    <string name="modes_collapse">Режимы</string>
+    <string name="delete">Удалить</string>
+    <string name="diagnostics_title">Диагностика запросов</string>
+    <string name="diagnostics_empty">Подождите обновления статистики</string>
+    <string name="ip_dialog_title">IP подключения</string>
+</resources>
