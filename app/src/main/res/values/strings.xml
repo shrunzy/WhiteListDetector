@@ -19,6 +19,7 @@
     <string name="extended_info">Расширенная информация</string>
     <string name="clickable_notifications">Кликабельные уведомления</string>
     <string name="clickable_dot">Кликабельная точка</string>
+    <string name="dot_size">Размер точки: %1$d px</string>
     <string name="sites_expand">Сайты</string>
     <string name="sites_collapse">Сайты</string>
     <string name="modes_expand">Режимы</string>

@@ -168,8 +168,8 @@ class WhitelistDetectorService : Service() {
                 if (isClickableDotEnabled()) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
 
             val params = WindowManager.LayoutParams(
-                DOT_SIZE_PX,
-                DOT_SIZE_PX,
+                getDotSizePx(),
+                getDotSizePx(),
                 overlayType,
                 overlayFlags,
                 PixelFormat.TRANSLUCENT
@@ -185,6 +185,11 @@ class WhitelistDetectorService : Service() {
         }
     }
 
+    private fun getDotSizePx(): Int {
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .getInt(KEY_DOT_SIZE_PX, DEFAULT_DOT_SIZE_PX)
+            .coerceIn(MIN_DOT_SIZE_PX, MAX_DOT_SIZE_PX)
+    }
     private fun removeFloatingDot() {
         runCatching {
             overlayView?.let { windowManager?.removeView(it) }
@@ -390,6 +395,23 @@ class WhitelistDetectorService : Service() {
         }
     }
 
+    private fun updateVpnState(vpnActive: Boolean = isVpnActive()): Boolean {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_VPN_ACTIVE, vpnActive)
+            .apply()
+        return vpnActive
+    }
+
+    private fun isVpnActive(): Boolean {
+        return runCatching {
+            val connectivityManager = getSystemService(ConnectivityManager::class.java)
+            connectivityManager.allNetworks.any { network ->
+                connectivityManager.getNetworkCapabilities(network)
+                    ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            }
+        }.getOrDefault(false)
+    }
     private fun sendDiagnostic(method: String, message: String) {
         sendBroadcast(Intent(ACTION_STATUS_UPDATE).apply {
             setPackage(packageName)
@@ -615,6 +637,8 @@ class WhitelistDetectorService : Service() {
         private const val KEY_FULL_ACCESS_SITES = "full_access_sites"
         private const val KEY_CLICKABLE_NOTIFICATIONS = "clickable_notifications"
         private const val KEY_CLICKABLE_DOT = "clickable_dot"
+        private const val KEY_DOT_SIZE_PX = "dot_size_px"
+        private const val KEY_VPN_ACTIVE = "vpn_active"
         private const val MODE_OVERLAY = "overlay"
         private const val MODE_NOTIFICATION = "notification"
         private const val MODE_BOTH = "both"
@@ -627,7 +651,9 @@ class WhitelistDetectorService : Service() {
         private const val CHECK_INTERVAL_MS = 30_000L
         private const val NETWORK_CHANGE_CHECK_DELAY_MS = 1_000L
         private const val NETWORK_CALLBACK_WARMUP_MS = 2_000L
-        private const val DOT_SIZE_PX = 52
+        private const val DEFAULT_DOT_SIZE_PX = 52
+        private const val MIN_DOT_SIZE_PX = DEFAULT_DOT_SIZE_PX / 2
+        private const val MAX_DOT_SIZE_PX = DEFAULT_DOT_SIZE_PX * 2
         private const val PROBE_CONNECT_TIMEOUT_MS = 1_500L
         private const val PROBE_READ_TIMEOUT_MS = 1_500L
         private const val PROBE_CALL_TIMEOUT_MS = 2_500L

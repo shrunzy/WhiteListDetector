@@ -52,6 +52,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.slider.Slider
 import com.scottyab.rootbeer.RootBeer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -79,6 +80,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var extendedInfoSwitch: CompoundButton
     private lateinit var clickableNotificationsSwitch: CompoundButton
     private lateinit var clickableDotSwitch: CompoundButton
+    private lateinit var dotSizeLabel: TextView
+    private lateinit var dotSizeSlider: Slider
     private lateinit var diagnosticsScroll: ScrollView
     private lateinit var diagnosticsText: TextView
     private lateinit var modeRadioGroup: RadioGroup
@@ -151,6 +154,8 @@ class MainActivity : AppCompatActivity() {
         extendedInfoSwitch = findViewById(R.id.switchExtendedInfo)
         clickableNotificationsSwitch = findViewById(R.id.switchClickableNotifications)
         clickableDotSwitch = findViewById(R.id.switchClickableDot)
+        dotSizeLabel = findViewById(R.id.dotSizeLabel)
+        dotSizeSlider = findViewById(R.id.sliderDotSize)
         diagnosticsScroll = findViewById(R.id.diagnosticsScroll)
         diagnosticsText = findViewById(R.id.diagnosticsText)
         modeRadioGroup = findViewById(R.id.modeRadioGroup)
@@ -288,6 +293,30 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putBoolean(KEY_CLICKABLE_DOT, isChecked).apply()
             refreshRunningServiceConfiguration()
         }
+
+        val savedDotSize = prefs.getInt(KEY_DOT_SIZE_PX, DEFAULT_DOT_SIZE_PX)
+            .coerceIn(MIN_DOT_SIZE_PX, MAX_DOT_SIZE_PX)
+        dotSizeSlider.valueFrom = MIN_DOT_SIZE_PX.toFloat()
+        dotSizeSlider.valueTo = MAX_DOT_SIZE_PX.toFloat()
+        dotSizeSlider.stepSize = 1f
+        dotSizeSlider.value = savedDotSize.toFloat()
+        updateDotSizeLabel(savedDotSize)
+        dotSizeSlider.addOnChangeListener { _, value, fromUser ->
+            if (!fromUser) return@addOnChangeListener
+            val size = value.toInt().coerceIn(MIN_DOT_SIZE_PX, MAX_DOT_SIZE_PX)
+            prefs.edit().putInt(KEY_DOT_SIZE_PX, size).apply()
+            updateDotSizeLabel(size)
+        }
+        dotSizeSlider.addOnSliderTouchListener(object : Slider.OnSliderTouchListener {
+            override fun onStartTrackingTouch(slider: Slider) = Unit
+            override fun onStopTrackingTouch(slider: Slider) {
+                refreshRunningServiceConfiguration()
+            }
+        })
+    }
+
+    private fun updateDotSizeLabel(sizePx: Int) {
+        dotSizeLabel.text = getString(R.string.dot_size, sizePx)
     }
 
     private fun refreshRunningServiceConfiguration() {
@@ -528,6 +557,7 @@ class MainActivity : AppCompatActivity() {
             actionInProgress = true
             setActionButtonsEnabled(false)
             startButton.text = "..."
+            val vpnActive = isVpnActive()
             val ipInfo = try {
                 Pair(
                     fetchPublicIpByHttp(),
@@ -542,7 +572,12 @@ class MainActivity : AppCompatActivity() {
             }
 
             val messageView = TextView(this@MainActivity).apply {
-                text = "HTTP: ${ipInfo.first}\nWebRTC: ${ipInfo.second}"
+                text = buildString {
+                    append("HTTP: ${ipInfo.first}")
+
+                    append("\nWebRTC: ${ipInfo.second}")
+                    if (vpnActive) append("\nВы подключены через VPN")
+                }
                 setTextColor(colorResource(R.color.text_primary))
                 textSize = 16f
                 setPadding(dp(24), dp(8), dp(24), 0)
@@ -555,6 +590,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateVpnState() {
+        prefs.edit().putBoolean(KEY_VPN_ACTIVE, isVpnActive()).apply()
+    }
+
+    private fun isVpnActive(): Boolean {
+        return runCatching {
+            val connectivity = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+            connectivity.allNetworks.any { network ->
+                connectivity.getNetworkCapabilities(network)
+                    ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            }
+        }.getOrElse {
+            prefs.getBoolean(KEY_VPN_ACTIVE, false)
+        }
+    }
     private fun showSystemDiagnosticsDialog() {
         if (actionInProgress) return
         lifecycleScope.launch {
@@ -1194,6 +1244,8 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_EXTENDED_INFO = "extended_info"
         private const val KEY_CLICKABLE_NOTIFICATIONS = "clickable_notifications"
         private const val KEY_CLICKABLE_DOT = "clickable_dot"
+        private const val KEY_DOT_SIZE_PX = "dot_size_px"
+        private const val KEY_VPN_ACTIVE = "vpn_active"
         private const val KEY_LAST_STATUS = "last_status"
         private const val KEY_OVERLAY_PERMISSION_PROMPTED = "overlay_permission_prompted"
         private const val MODE_OVERLAY = "overlay"
@@ -1204,6 +1256,9 @@ class MainActivity : AppCompatActivity() {
         private const val IP_LOOKUP_TIMEOUT_MS = 5_000L
         private const val WEBRTC_LOOKUP_TIMEOUT_MS = 7_000L
         private const val CLICK_GUARD_MS = 900L
+        private const val DEFAULT_DOT_SIZE_PX = 52
+        private const val MIN_DOT_SIZE_PX = DEFAULT_DOT_SIZE_PX / 2
+        private const val MAX_DOT_SIZE_PX = DEFAULT_DOT_SIZE_PX * 2
         private const val SYSTEM_INFO_REFRESH_DELAY_MS = 250L
         private const val GETPROP_TIMEOUT_MS = 150L
         private const val PROBE_WARNING_MARKER = "UNRELIABLE_PROBE"
