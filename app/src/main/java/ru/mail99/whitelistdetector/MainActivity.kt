@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -183,8 +184,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun restoreLastStatus() {
-        currentStatus = if (isServiceRunning(WhitelistDetectorService::class.java)) {
-            prefs.getString(KEY_LAST_STATUS, "UNKNOWN") ?: "UNKNOWN"
+        val serviceVisible = isServiceVisibleToSystem(WhitelistDetectorService::class.java)
+        currentStatus = if (serviceVisible) {
+            val statusAt = prefs.getLong(KEY_LAST_STATUS_AT_MS, 0L)
+            val statusFresh = System.currentTimeMillis() - statusAt <= LAST_STATUS_STALE_MS
+            if (statusFresh) {
+                prefs.getString(KEY_LAST_STATUS, "UNKNOWN") ?: "UNKNOWN"
+            } else {
+                "UNKNOWN"
+            }
+        } else if (isServiceHeartbeatFresh()) {
+            "UNKNOWN"
         } else {
             "STOPPED"
         }
@@ -253,10 +263,12 @@ class MainActivity : AppCompatActivity() {
 
         toggleSitesButton.setOnClickListener {
             sitesExpanded = !sitesExpanded
+            if (sitesExpanded) modesExpanded = false
             updateExpandableBlocks()
         }
         toggleModesButton.setOnClickListener {
             modesExpanded = !modesExpanded
+            if (modesExpanded) sitesExpanded = false
             updateExpandableBlocks()
         }
 
@@ -426,7 +438,7 @@ class MainActivity : AppCompatActivity() {
             setSingleLine(true)
         }
 
-        MaterialAlertDialogBuilder(this)
+        themedDialogBuilder()
             .setTitle(if (group == SiteGroup.WHITELIST) "Добавить в белый список" else "Добавить полный доступ")
             .setView(input)
             .setPositiveButton("Добавить") { _, _ ->
@@ -527,7 +539,12 @@ class MainActivity : AppCompatActivity() {
         stopService(Intent(this, WhitelistDetectorService::class.java))
         appendDiagnostic("service stopped")
         currentStatus = "STOPPED"
-        prefs.edit().putString(KEY_LAST_STATUS, currentStatus).apply()
+        prefs.edit()
+            .putString(KEY_LAST_STATUS, currentStatus)
+            .putLong(KEY_LAST_STATUS_AT_MS, System.currentTimeMillis())
+            .putBoolean(KEY_SERVICE_RUNNING, false)
+            .putLong(KEY_SERVICE_HEARTBEAT_MS, 0L)
+            .apply()
         updateStatusText("STOPPED")
         updateTowerStatus("UNKNOWN")
         stopButton.postDelayed({
@@ -578,11 +595,11 @@ class MainActivity : AppCompatActivity() {
                     append("\nWebRTC: ${ipInfo.second}")
                     if (vpnActive) append("\nВы подключены через VPN")
                 }
-                setTextColor(colorResource(R.color.text_primary))
+                setTextColor(dialogTextColor())
                 textSize = 16f
                 setPadding(dp(24), dp(8), dp(24), 0)
             }
-            MaterialAlertDialogBuilder(this@MainActivity)
+            themedDialogBuilder()
                 .setTitle(getString(R.string.ip_dialog_title))
                 .setView(messageView)
                 .setPositiveButton("OK", null)
@@ -610,15 +627,15 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val messageView = TextView(this@MainActivity).apply {
                 text = cachedSystemInfo ?: "Обновляю диагностику..."
-                setTextColor(colorResource(R.color.text_primary))
+                setTextColor(dialogTextColor())
                 textSize = 15f
                 setPadding(dp(24), dp(8), dp(24), 0)
             }
             val scrollView = ScrollView(this@MainActivity).apply {
-                setBackgroundColor(colorResource(R.color.surface_elevated))
+                setBackgroundColor(dialogSurfaceColor())
                 addView(messageView)
             }
-            MaterialAlertDialogBuilder(this@MainActivity)
+            themedDialogBuilder()
                 .setTitle("Диагностика")
                 .setView(scrollView)
                 .setPositiveButton("OK", null)
@@ -986,8 +1003,18 @@ class MainActivity : AppCompatActivity() {
         } ?: "недоступно"
     }
 
-    @Suppress("DEPRECATION")
     private fun isServiceRunning(serviceClass: Class<*>): Boolean {
+        return isServiceVisibleToSystem(serviceClass)
+    }
+
+    private fun isServiceHeartbeatFresh(): Boolean {
+        val heartbeatAt = prefs.getLong(KEY_SERVICE_HEARTBEAT_MS, 0L)
+        return prefs.getBoolean(KEY_SERVICE_RUNNING, false) &&
+            System.currentTimeMillis() - heartbeatAt <= SERVICE_HEARTBEAT_STALE_MS
+    }
+
+    @Suppress("DEPRECATION")
+    private fun isServiceVisibleToSystem(serviceClass: Class<*>): Boolean {
         val manager = getSystemService(ACTIVITY_SERVICE) as ActivityManager
         return manager.getRunningServices(Int.MAX_VALUE).any { it.service.className == serviceClass.name }
     }
@@ -998,6 +1025,7 @@ class MainActivity : AppCompatActivity() {
             "WHITELIST" -> "Доступен только белый список"
             "NO_INTERNET" -> "Нет доступа к интернету"
             "STOPPED" -> "Сервис остановлен"
+            "UNKNOWN" -> "Подождите обновления статистики"
             else -> getString(R.string.status_stopped)
         }
         statusText.setBackgroundColor(statusColor(status))
@@ -1120,6 +1148,21 @@ class MainActivity : AppCompatActivity() {
         return "permission_prompted_$permission"
     }
 
+    private fun isDarkThemeEnabled(): Boolean = prefs.getBoolean(KEY_DARK_THEME, true)
+
+    private fun dialogSurfaceColor(): Int {
+        return if (isDarkThemeEnabled()) Color.rgb(29, 35, 43) else Color.WHITE
+    }
+
+    private fun dialogTextColor(): Int {
+        return if (isDarkThemeEnabled()) Color.rgb(243, 246, 250) else Color.rgb(23, 32, 42)
+    }
+
+    private fun themedDialogBuilder(): MaterialAlertDialogBuilder {
+        delegate.applyDayNight()
+        return MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_WhiteListDetector_MaterialAlertDialog)
+            .setBackground(ColorDrawable(dialogSurfaceColor()))
+    }
     private fun showPermissionDialog(
         title: String,
         message: String,
@@ -1127,7 +1170,7 @@ class MainActivity : AppCompatActivity() {
         action: () -> Unit,
         onSkip: (() -> Unit)? = null
     ) {
-        MaterialAlertDialogBuilder(this)
+        themedDialogBuilder()
             .setTitle(title)
             .setMessage(message)
             .setPositiveButton(positiveText) { _, _ -> action() }
@@ -1152,7 +1195,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateExpandableBlocks() {
         sitesContent.visibility = if (sitesExpanded) View.VISIBLE else View.GONE
         modesContent.visibility = if (modesExpanded) View.VISIBLE else View.GONE
-        mainSpacer.visibility = if (sitesExpanded) View.GONE else View.VISIBLE
+        mainSpacer.visibility = if (sitesExpanded || modesExpanded) View.GONE else View.VISIBLE
 
         toggleSitesButton.text = if (sitesExpanded) {
             getString(R.string.sites_collapse)
@@ -1246,7 +1289,10 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_CLICKABLE_DOT = "clickable_dot"
         private const val KEY_DOT_SIZE_PX = "dot_size_px"
         private const val KEY_VPN_ACTIVE = "vpn_active"
+        private const val KEY_SERVICE_RUNNING = "service_running"
+        private const val KEY_SERVICE_HEARTBEAT_MS = "service_heartbeat_ms"
         private const val KEY_LAST_STATUS = "last_status"
+        private const val KEY_LAST_STATUS_AT_MS = "last_status_at_ms"
         private const val KEY_OVERLAY_PERMISSION_PROMPTED = "overlay_permission_prompted"
         private const val MODE_OVERLAY = "overlay"
         private const val MODE_NOTIFICATION = "notification"
@@ -1256,6 +1302,8 @@ class MainActivity : AppCompatActivity() {
         private const val IP_LOOKUP_TIMEOUT_MS = 5_000L
         private const val WEBRTC_LOOKUP_TIMEOUT_MS = 7_000L
         private const val CLICK_GUARD_MS = 900L
+        private const val SERVICE_HEARTBEAT_STALE_MS = 45_000L
+        private const val LAST_STATUS_STALE_MS = 45_000L
         private const val DEFAULT_DOT_SIZE_PX = 52
         private const val MIN_DOT_SIZE_PX = DEFAULT_DOT_SIZE_PX / 2
         private const val MAX_DOT_SIZE_PX = DEFAULT_DOT_SIZE_PX * 2

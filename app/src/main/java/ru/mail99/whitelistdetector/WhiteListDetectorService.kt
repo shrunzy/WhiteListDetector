@@ -39,6 +39,7 @@ import okhttp3.Request
 import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
 import java.util.Locale
 
@@ -90,6 +91,7 @@ class WhitelistDetectorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         currentMode = intent?.getStringExtra(EXTRA_MODE) ?: currentMode
         Log.i(TAG, "Service started. Mode: $currentMode")
+        markServiceRunning()
 
         createNotificationChannels()
         startForeground(FOREGROUND_ID, createForegroundNotification())
@@ -229,7 +231,7 @@ class WhitelistDetectorService : Service() {
 
     private suspend fun runCheckCycle(reason: String) {
         checkMutex.withLock {
-            setDotColor(Color.MAGENTA)
+            markServiceRunning()
             sendDiagnostic("CHECK", "start ($reason)")
             val result = checkInternetStatus()
             sendDiagnostic("CHECK", "done -> ${result.status.name}")
@@ -279,14 +281,21 @@ class WhitelistDetectorService : Service() {
     private suspend fun checkInternetStatus(): CheckResult {
         val whitelistSites = getSites(KEY_WHITELIST_SITES)
         val fullAccessSites = getSites(KEY_FULL_ACCESS_SITES)
-        val fullAccessResults = probeGroup(fullAccessSites)
+        val earlyFullAccessSent = AtomicBoolean(false)
+        val fullAccessResults = probeGroup(fullAccessSites) { partialResults ->
+            if (earlyFullAccessSent.compareAndSet(false, true)) {
+                val details = linkedMapOf<String, ProbeResult>().apply {
+                    putAll(partialResults)
+                }
+                updateDot(Status.FULL_ACCESS)
+                showAlertIfNeeded(Status.FULL_ACCESS)
+                saveLastStatus(Status.FULL_ACCESS)
+                sendStatusBroadcast(Status.FULL_ACCESS, details)
+            }
+        }
         val fullAccessOk = fullAccessResults.values.any { it.accessible }
 
-        val whitelistResults = if (fullAccessOk) {
-            emptyMap()
-        } else {
-            probeGroup(whitelistSites)
-        }
+        val whitelistResults = probeGroup(whitelistSites)
 
         val details = linkedMapOf<String, ProbeResult>().apply {
             putAll(fullAccessResults)
@@ -310,13 +319,24 @@ class WhitelistDetectorService : Service() {
             .sorted()
     }
 
-    private suspend fun probeGroup(urls: List<String>): Map<String, ProbeResult> {
+    private suspend fun probeGroup(
+        urls: List<String>,
+        onFirstAccessible: ((Map<String, ProbeResult>) -> Unit)? = null
+    ): Map<String, ProbeResult> {
         if (urls.isEmpty()) return emptyMap()
 
         return supervisorScope {
             urls.chunked(MAX_PARALLEL_PROBES).fold(linkedMapOf<String, ProbeResult>()) { acc, chunk ->
                 val chunkResults = chunk
-                    .map { url -> async { url to probe(url) } }
+                    .map { url ->
+                        async {
+                            val result = probe(url)
+                            if (result.accessible) {
+                                onFirstAccessible?.invoke(mapOf(url to result))
+                            }
+                            url to result
+                        }
+                    }
                     .awaitAll()
                 acc.apply { putAll(chunkResults) }
             }
@@ -431,6 +451,21 @@ class WhitelistDetectorService : Service() {
         return String.format(Locale.US, "%02d:%02d:%02d.%03d", hours, minutes, seconds, millis)
     }
 
+    private fun markServiceRunning() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SERVICE_RUNNING, true)
+            .putLong(KEY_SERVICE_HEARTBEAT_MS, System.currentTimeMillis())
+            .apply()
+    }
+
+    private fun markServiceStopped() {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_SERVICE_RUNNING, false)
+            .putLong(KEY_SERVICE_HEARTBEAT_MS, 0L)
+            .apply()
+    }
     private fun ensureProbeDefaultsUpdated() {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (prefs.getInt(KEY_DEFAULTS_VERSION, 0) >= DEFAULTS_VERSION) return
@@ -538,6 +573,7 @@ class WhitelistDetectorService : Service() {
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             .edit()
             .putString(KEY_LAST_STATUS, status.name)
+            .putLong(KEY_LAST_STATUS_AT_MS, System.currentTimeMillis())
             .apply()
     }
 
@@ -563,6 +599,7 @@ class WhitelistDetectorService : Service() {
         networkChangeJob?.cancel()
         unregisterNetworkCallback()
         serviceScope.cancel()
+        markServiceStopped()
         cancelAlert()
         removeFloatingDot()
         super.onDestroy()
@@ -632,6 +669,7 @@ class WhitelistDetectorService : Service() {
         private const val TAG = "WhitelistDetector"
         private const val PREFS_NAME = "detector_prefs"
         private const val KEY_LAST_STATUS = "last_status"
+        private const val KEY_LAST_STATUS_AT_MS = "last_status_at_ms"
         private const val KEY_DEFAULTS_VERSION = "defaults_version"
         private const val KEY_WHITELIST_SITES = "whitelist_sites"
         private const val KEY_FULL_ACCESS_SITES = "full_access_sites"
@@ -639,6 +677,8 @@ class WhitelistDetectorService : Service() {
         private const val KEY_CLICKABLE_DOT = "clickable_dot"
         private const val KEY_DOT_SIZE_PX = "dot_size_px"
         private const val KEY_VPN_ACTIVE = "vpn_active"
+        private const val KEY_SERVICE_RUNNING = "service_running"
+        private const val KEY_SERVICE_HEARTBEAT_MS = "service_heartbeat_ms"
         private const val MODE_OVERLAY = "overlay"
         private const val MODE_NOTIFICATION = "notification"
         private const val MODE_BOTH = "both"
